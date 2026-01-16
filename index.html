@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>集运方案路线编辑器</title>
+    <link rel="stylesheet" href="https://lib.baomitu.com/leaflet/1.9.4/leaflet.css" />
+    <style>
+        :root { --bg-dark: #0a1128; --sidebar-bg: #101a35; --accent: #00d4ff; --gold: #ffe100; }
+        body, html { margin: 0; padding: 0; height: 100%; width: 100%; background: var(--bg-dark); font-family: 'PingFang SC', sans-serif; display: flex; overflow: hidden; }
+        
+        /* 侧边栏样式 */
+        .sidebar { width: 380px; background: var(--sidebar-bg); color: white; padding: 15px; display: flex; flex-direction: column; box-shadow: 2px 0 15px rgba(0,0,0,0.5); z-index: 2000; overflow-y: auto; }
+        .stop-card { background: #050a1a; border: 1px solid #223366; border-radius: 8px; padding: 12px; margin-bottom: 12px; position: relative; border-left: 3px solid #334466; }
+        .stop-card h4 { margin: 0 0 10px 0; font-size: 13px; color: var(--accent); display: flex; justify-content: space-between; }
+        
+        .input-row { display: flex; gap: 5px; margin-bottom: 8px; }
+        input, select { background: #1a2a4a; border: 1px solid #334466; color: white; padding: 6px; border-radius: 4px; font-size: 11px; }
+        .coord-input { width: 48%; color: #8899bb; }
+
+        .search-results { background: #1a2a4a; border: 1px solid var(--accent); border-radius: 4px; margin-top: 2px; max-height: 120px; overflow-y: auto; display: none; position: absolute; width: calc(100% - 24px); z-index: 100; }
+        .result-item { padding: 8px; font-size: 11px; cursor: pointer; border-bottom: 1px solid #223366; }
+        .result-item:hover { background: #223355; color: var(--accent); }
+
+        /* 左上角信息面板 */
+        .info-panel { 
+            position: absolute; top: 20px; left: 20px; 
+            background: rgba(10, 20, 45, 0.95); color: #fff; 
+            padding: 18px; border-radius: 8px; z-index: 1000; 
+            border-left: 4px solid var(--accent); border: 1px solid rgba(0,212,255,0.3);
+            min-width: 280px; pointer-events: auto;
+        }
+        .info-title { background: transparent; border: none; color: var(--accent); font-size: 18px; font-weight: bold; width: 100%; outline: none; margin-bottom: 10px; }
+        .info-details { display: flex; flex-direction: column; gap: 6px; }
+        .info-row { display: flex; align-items: center; font-size: 12px; color: #aaa; }
+        .info-row span { width: 70px; color: var(--accent); font-weight: bold; }
+        .info-row input { background: rgba(255,255,255,0.05); border: none; color: #fff; flex: 1; padding: 2px 5px; border-radius: 3px; }
+
+        /* 图标样式 */
+        .icon-wrapper { display: flex; flex-direction: column; align-items: center; pointer-events: none; }
+        .icon-bg {
+            background: rgba(0, 0, 0, 0.9); border: 2px solid var(--gold); border-radius: 8px; 
+            width: 44px; height: 44px; display: flex; justify-content: center; align-items: center;
+            box-shadow: 0 0 15px rgba(255, 225, 0, 0.4); padding: 6px; box-sizing: border-box;
+        }
+        /* 仓库样式：圆角正方形 + 偏移 */
+        .icon-bg.warehouse-style { 
+            border-color: var(--accent) !important;
+            box-shadow: 0 0 20px rgba(0, 212, 255, 0.6) !important; 
+            border-radius: 8px !important; 
+        }
+        .warehouse-label { margin-top: 4px; color: #fff; background: #005577; padding: 1px 6px; border-radius: 4px; font-size: 9px; font-weight: bold; white-space: nowrap; }
+        .icon-bg svg { width: 100%; height: 100%; }
+        .dist-badge { margin-top: 4px; color: #000; background: var(--gold); padding: 1px 6px; border-radius: 4px; font-size: 9px; font-weight: bold; white-space: nowrap; }
+
+        .btn { width: 100%; padding: 10px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; margin-top: 5px; font-size: 12px; }
+        .btn-add { background: #22c55e; color: white; }
+        .btn-waypoint { background: transparent; color: var(--gold); border: 1px dashed var(--gold); margin-top: 8px; }
+        .btn-download { background: var(--accent); color: white; margin-top: 15px; }
+        
+        .unpack-btn { display: flex; align-items: center; gap: 5px; font-size: 11px; background: #223366; padding: 5px; border-radius: 4px; cursor: pointer; margin-top: 5px; justify-content: center; }
+        .unpack-btn.active { background: #005577; border: 1px solid var(--accent); }
+
+        #map-container { flex: 1; position: relative; }
+        #map { height: 100%; width: 100%; background: var(--bg-dark); }
+        .city-label { background: transparent!important; border:none!important; color:#fff!important; font-weight:bold; text-shadow:2px 2px 4px #000; font-size: 13px; }
+        .waypoint-icon { background: var(--gold); border: 2px solid #000; border-radius: 50%; box-shadow: 0 0 5px var(--gold); cursor: move; }
+        .flow-line { animation: flow 1s linear infinite; pointer-events: none; }
+        @keyframes flow { to { stroke-dashoffset: -20; } }
+    </style>
+</head>
+<body>
+
+    <div class="sidebar">
+        <h3 style="margin:0 0 15px 0; color:var(--accent);">集运方案路线编辑器（内测版）</h3>
+        <div id="stopsList"></div>
+        <button class="btn btn-add" onclick="addStop()">+ 添加新站点</button>
+        <button class="btn btn-download" onclick="downloadMap()">导出方案图片</button>
+        <p style="font-size:11px; color:#678; margin-top:10px;">💡 操作提示：<br>
+            • 拖动黄色圆点调整路线形状<br>
+            • <b>右键点击</b>黄色圆点可将其删除</p>
+    </div>
+
+    <div id="map-container">
+        <div class="info-panel">
+            <input type="text" id="inTitle" value="集运方案路线图" class="info-title">
+            <div class="info-details">
+                <div class="info-row"><span>方案名称：</span><input type="text" id="info-scheme" value="集运方案路线"></div>
+                <div class="info-row"><span>运输方式：</span><input type="text" id="info-modes" value=""></div>
+                <div class="info-row"><span>拆箱地点：</span><input type="text" id="info-unpack" value=""></div>
+                <div class="info-row"><span>拖车距离：</span><input type="text" id="info-dist" value=""></div>
+            </div>
+        </div>
+        <div id="map"></div>
+    </div>
+
+    <script src="https://lib.baomitu.com/leaflet/1.9.4/leaflet.js"></script>
+    <script src="https://lib.baomitu.com/dom-to-image/2.6.0/dom-to-image.min.js"></script>
+
+    <script>
+        var map = L.map('map', { zoomControl: false, attributionControl: false }).setView([42, 25], 5);
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png').addTo(map);
+
+        // 精确路径中点计算函数
+        function getRouteCenter(latlngs) {
+            if (latlngs.length < 2) return latlngs[0];
+            let totalDist = 0, segDists = [];
+            for (let i = 0; i < latlngs.length - 1; i++) {
+                let d = L.latLng(latlngs[i]).distanceTo(L.latLng(latlngs[i+1]));
+                totalDist += d; segDists.push(d);
+            }
+            let halfDist = totalDist / 2, walked = 0;
+            for (let i = 0; i < segDists.length; i++) {
+                if (walked + segDists[i] >= halfDist) {
+                    let ratio = (halfDist - walked) / segDists[i];
+                    return [latlngs[i][0] + (latlngs[i+1][0] - latlngs[i][0]) * ratio, latlngs[i][1] + (latlngs[i+1][1] - latlngs[i][1]) * ratio];
+                }
+                walked += segDists[i];
+            }
+            return latlngs[0];
+        }
+
+        const svgs = {
+            barge: `<svg viewBox="0 0 512 512" fill="#ffe100"><path d="M492.3,348.5l-40-32c-3.7-3-8.4-4.5-13.1-4.5H352V192c0-17.7-14.3-32-32-32h-64V64h-32v96H96c-17.7,0-32,14.3-32,32v120H16 c-8.8,0-16,7.2-16,16s7.2,16,16,16h480c8.8,0,16-7.2,16-16C512,357.7,504.6,350.6,492.3,348.5z M320,312h-32v-96h32V312z M256,312h-32 v-96h32V312z M192,312h-32v-96h32V312z M128,312h-32v-96h32V312z"/><path d="M64,416c0,26.5,21.5,48,48,48h288c26.5,0,48-21.5,48-48l16-32H48L64,416z"/></svg>`,
+            rail: `<svg viewBox="0 0 48 48" fill="#ffe100"><path d="M36,6H12C8.7,6,6,8.7,6,12v20c0,4.4,3.6,8,8,8l-2,2v2h24v-2l-2-2c4.4,0,8-3.6,8-8V12C42,8.7,39.3,6,36,6z M14,34 c-1.7,0-3-1.3-3-3s1.3-3,3-3s3,1.3,3,3S15.7,34,14,34z M24,24H12v-8h12V24z M34,34c-1.7,0-3-1.3-3-3s1.3-3,3-3s3,1.3,3,3 S35.7,34,34,34z M36,24H26v-8h10V24z"/></svg>`,
+            truck: `<svg viewBox="0 0 640 512" fill="#ffe100"><path d="M624 352h-16V243.9c0-12.7-5.1-24.9-14.1-33.9L494 110.1c-9-9-21.2-14.1-33.9-14.1H416V48c0-26.5-21.5-48-48-48H48C21.5 0 0 21.5 0 48v320c0 26.5 21.5 48 48 48h16c0 53 43 96 96 96s96-43 96-96h128c0 53 43 96 96 96s96-43 96-96h48c8.8 0 16-7.2 16-16v-32c0-8.8-7.2-16-16-16zM160 464c-26.5 0-48-21.5-48-48s21.5-48 48-48 48 21.5 48 48-21.5 48-48 48zm320 0c-26.5 0-48-21.5-48-48s21.5-48 48-48 48 21.5 48 48-21.5 48-48 48zm80-208H416V144h44.1l99.9 99.9V256z"/></svg>`,
+            warehouse: `<svg viewBox="0 0 24 24" fill="#00d4ff"><path d="M22 21H2V7l10-5 10 5v14zm-11-4h2v4h-2v-4zm-4 0h2v4H7v-4zm8 0h2v4h-2v-4zm3-7H4v9h16v-9zM7 11h2v2H7v-2zm4 0h2v2h-2v-2zm4 0h2v2h-2v-2z"/></svg>`
+        };
+
+        // 用户指定的默认站点
+        var stops = [
+            { name: '比雷埃夫斯', latlng: [37.94, 23.64], mode: 'barge', waypoints: [[39.5, 25.0]], isUnpacking: false },
+            { name: '康斯坦察', latlng: [44.17, 28.63], mode: 'rail', waypoints: [], isUnpacking: true },
+            { name: '布加勒斯特', latlng: [44.42, 26.10], mode: 'truck', waypoints: [], isUnpacking: false },
+            { name: 'Dobrești', latlng: [43.97, 23.94], mode: 'none', waypoints: [], isUnpacking: false }
+        ];
+
+        var routeLayer = L.layerGroup().addTo(map);
+        var iconLayer = L.layerGroup().addTo(map);
+        var waypointLayer = L.layerGroup().addTo(map);
+
+        // 自动更新信息面板
+        function updateAutoInfo() {
+            const modeIcons = { barge: '🚢', rail: '🚄', truck: '🚚' };
+            let modes = stops.slice(0, -1).map(s => modeIcons[s.mode]);
+            document.getElementById('info-modes').value = modes.join(' + ');
+
+            let unpackStop = stops.find(s => s.isUnpacking);
+            document.getElementById('info-unpack').value = unpackStop ? unpackStop.name : '直达/无拆箱';
+
+            let truckDist = 0;
+            stops.forEach((s, i) => {
+                if (s.mode === 'truck' && i < stops.length - 1) {
+                    truckDist += L.latLng(s.latlng).distanceTo(L.latLng(stops[i+1].latlng));
+                }
+            });
+            document.getElementById('info-dist').value = (truckDist / 1000).toFixed(1) + " KM";
+        }
+
+        function renderMap() {
+            routeLayer.clearLayers();
+            iconLayer.clearLayers();
+            waypointLayer.clearLayers();
+
+            stops.forEach((stop, i) => {
+                const markerColor = i === 0 ? '#00ff00' : (i === stops.length-1 ? '#ff4444' : '#fff');
+                L.circleMarker(stop.latlng, { radius: 7, fillColor: markerColor, color: '#fff', weight: 2, fillOpacity: 1 }).addTo(routeLayer)
+                    .bindTooltip(stop.name, { permanent: true, className: 'city-label', direction: 'top' });
+
+                if (stop.isUnpacking) {
+                    const icon = L.divIcon({ 
+                        className: 'icon-wrapper', 
+                        html: `<div class="icon-bg warehouse-style">${svgs.warehouse}</div><span class="warehouse-label">拆箱仓库</span>`, 
+                        iconSize: [50, 50], 
+                        iconAnchor: [-25, 22] // 向右偏移
+                    });
+                    L.marker(stop.latlng, { icon: icon }).addTo(iconLayer);
+                }
+
+                if (i < stops.length - 1) {
+                    const next = stops[i+1];
+                    const fullPath = [stop.latlng, ...stop.waypoints, next.latlng];
+                    const color = stop.mode === 'truck' ? '#ffe100' : (stop.mode === 'rail' ? '#a100ff' : '#00d4ff');
+                    
+                    L.polyline(fullPath, { color: color, weight: 12, opacity: 0.15 }).addTo(routeLayer);
+                    const line = L.polyline(fullPath, { color: color, weight: 3, opacity: 1, dashArray: '5, 10', className: 'flow-line' }).addTo(routeLayer);
+
+                    // 运输图标始终在路线上
+                    const center = getRouteCenter(fullPath);
+                    const transIcon = L.divIcon({ className:'icon-wrapper', html:`<div class="icon-bg">${svgs[stop.mode]}</div><span class="dist-badge">${stop.mode.toUpperCase()}</span>`, iconSize:[60,60], iconAnchor:[30,30] });
+                    L.marker(center, { icon: transIcon }).addTo(iconLayer);
+
+                    stop.waypoints.forEach((wp, wpIdx) => {
+                        const m = L.marker(wp, { draggable: true, icon: L.divIcon({ className: 'waypoint-icon', iconSize:[6,6] }) }).addTo(waypointLayer);
+                        m.on('drag', e => { stops[i].waypoints[wpIdx] = [e.latlng.lat, e.latlng.lng]; drawLinesOnly(); });
+                        m.on('contextmenu', () => { stops[i].waypoints.splice(wpIdx,1); renderMap(); });
+                    });
+                }
+            });
+            updateAutoInfo();
+        }
+
+        function drawLinesOnly() {
+            routeLayer.clearLayers();
+            stops.forEach((stop, i) => {
+                L.circleMarker(stop.latlng, { radius: 7, fillColor: (i===0?'#0f0':(i===stops.length-1?'#f00':'#fff')), color: '#fff', weight: 2, fillOpacity: 1 }).addTo(routeLayer).bindTooltip(stop.name, { permanent: true, className: 'city-label', direction: 'top' });
+                if (i < stops.length - 1) {
+                    const color = stop.mode === 'truck' ? '#ffe100' : (stop.mode === 'rail' ? '#a100ff' : '#00d4ff');
+                    const pts = [stop.latlng, ...stop.waypoints, stops[i+1].latlng];
+                    L.polyline(pts, { color: color, weight: 12, opacity: 0.15 }).addTo(routeLayer);
+                    L.polyline(pts, { color: color, weight: 3, opacity: 1, dashArray: '5, 10', className: 'flow-line' }).addTo(routeLayer);
+                }
+            });
+            updateAutoInfo();
+        }
+
+        function renderSidebar() {
+            const list = document.getElementById('stopsList');
+            list.innerHTML = '';
+            stops.forEach((stop, index) => {
+                const isLast = index === stops.length - 1;
+                const card = document.createElement('div');
+                card.className = 'stop-card';
+                card.innerHTML = `
+                    <h4>${index === 0 ? '🟢 起点' : isLast ? '🔴 终点' : '⚪ 站点 ' + index} <span onclick="stops.splice(${index},1);renderSidebar();renderMap();" style="cursor:pointer;color:#f44">✕</span></h4>
+                    <div class="input-row">
+                        <input type="text" id="name-${index}" value="${stop.name}" placeholder="地名...">
+                        <button onclick="searchPlace(${index})" style="background:var(--accent);border:none;color:#fff;border-radius:4px;cursor:pointer;padding:0 8px">搜索</button>
+                    </div>
+                    <div id="results-${index}" class="search-results"></div>
+                    <div class="input-row">
+                        <input type="number" step="0.01" class="coord-input" id="lat-${index}" value="${stop.latlng[0].toFixed(3)}" onchange="updateCoords(${index})">
+                        <input type="number" step="0.01" class="coord-input" id="lng-${index}" value="${stop.latlng[1].toFixed(3)}" onchange="updateCoords(${index})">
+                    </div>
+                    <div class="unpack-btn ${stop.isUnpacking?'active':''}" onclick="stops[${index}].isUnpacking=!stops[${index}].isUnpacking;renderSidebar();renderMap();">
+                        📦 ${stop.isUnpacking ? '已开启拆箱操作' : '在此处添加拆箱操作'}
+                    </div>
+                    ${!isLast ? `
+                        <select onchange="stops[${index}].mode=this.value;renderMap();" style="width:100%;margin-top:8px">
+                            <option value="barge" ${stop.mode==='barge'?'selected':''}>🚢 驳船联运 (BARGE)</option>
+                            <option value="rail" ${stop.mode==='rail'?'selected':''}>🚄 铁路货运 (RAIL)</option>
+                            <option value="truck" ${stop.mode==='truck'?'selected':''}>🚚 拖车运输 (TRUCK)</option>
+                        </select>
+                        <button class="btn btn-waypoint" onclick="addWaypoint(${index})">+ 添加路线绕行点</button>
+                    ` : ''}
+                `;
+                list.appendChild(card);
+            });
+        }
+
+        function addStop() {
+            stops.push({ name: '新站点', latlng: [48, 15], mode: 'truck', waypoints: [], isUnpacking: false });
+            renderSidebar(); renderMap();
+        }
+
+        function addWaypoint(stopIndex) {
+            const start = stops[stopIndex].latlng;
+            const end = stops[stopIndex+1].latlng;
+            const mid = [(start[0] + end[0]) / 2 + 0.5, (start[1] + end[1]) / 2 + 0.5];
+            stops[stopIndex].waypoints.push(mid);
+            renderMap();
+        }
+
+        async function searchPlace(index) {
+            const query = document.getElementById(`name-${index}`).value;
+            const resDiv = document.getElementById(`results-${index}`);
+            if (!query) return;
+            resDiv.style.display = 'block';
+            resDiv.innerHTML = '<div class="result-item">正在搜索...</div>';
+            try {
+                const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}`);
+                const data = await response.json();
+                resDiv.innerHTML = data.map(item => `
+                    <div class="result-item" onclick="selectResult(${index}, ${item.lat}, ${item.lon}, '${item.display_name}')">${item.display_name}</div>
+                `).join('');
+            } catch (err) { resDiv.innerHTML = '<div class="result-item">搜索出错</div>'; }
+        }
+
+        function selectResult(idx, lat, lon, fullName) {
+            stops[idx].latlng = [parseFloat(lat), parseFloat(lon)];
+            stops[idx].name = fullName.split(',')[0];
+            document.getElementById(`results-${idx}`).style.display = 'none';
+            renderSidebar(); renderMap(); map.flyTo([lat, lon], 6);
+        }
+
+        function updateCoords(idx) {
+            const lat = parseFloat(document.getElementById(`lat-${idx}`).value);
+            const lng = parseFloat(document.getElementById(`lng-${idx}`).value);
+            if (!isNaN(lat) && !isNaN(lng)) {
+                stops[idx].latlng = [lat, lng];
+                renderMap();
+            }
+        }
+
+        function downloadMap() {
+            domtoimage.toPng(document.getElementById('map-container')).then(dataUrl => {
+                const a = document.createElement('a'); a.href = dataUrl; a.download = 'Logistics-Map.png'; a.click();
+            });
+        }
+
+        renderSidebar(); renderMap();
+    </script>
+</body>
+</html>
